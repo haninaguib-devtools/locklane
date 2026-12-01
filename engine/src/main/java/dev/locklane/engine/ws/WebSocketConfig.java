@@ -1,12 +1,13 @@
 package dev.locklane.engine.ws;
 
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.boot.web.embedded.tomcat.TomcatServletWebServerFactory;
+import org.springframework.boot.web.server.WebServerFactoryCustomizer;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.web.socket.config.annotation.EnableWebSocket;
 import org.springframework.web.socket.config.annotation.WebSocketConfigurer;
 import org.springframework.web.socket.config.annotation.WebSocketHandlerRegistry;
-import org.springframework.web.socket.server.standard.ServletServerContainerFactoryBean;
 
 @Configuration
 @EnableWebSocket
@@ -36,11 +37,19 @@ public class WebSocketConfig implements WebSocketConfigurer {
         this.allowedOrigins = allowedOrigins.split(",");
     }
 
+    /**
+     * Sets {@link #MAX_TEXT_MESSAGE_BYTES} as the embedded Tomcat's WebSocket text
+     * buffer through its servlet-context init parameter, which Tomcat reads when it
+     * builds its server container. Done this way rather than with a
+     * {@code ServletServerContainerFactoryBean}: that bean demands a live
+     * {@code ServerContainer} and fails every context with no real server (the mock
+     * web environment most tests use), while a server-factory customizer only runs
+     * when an embedded Tomcat is actually started.
+     */
     @Bean
-    public ServletServerContainerFactoryBean webSocketContainer() {
-        ServletServerContainerFactoryBean container = new ServletServerContainerFactoryBean();
-        container.setMaxTextMessageBufferSize(MAX_TEXT_MESSAGE_BYTES);
-        return container;
+    public WebServerFactoryCustomizer<TomcatServletWebServerFactory> webSocketTextBufferSize() {
+        return factory -> factory.addContextCustomizers(context -> context.addParameter(
+                "org.apache.tomcat.websocket.textBufferSize", Integer.toString(MAX_TEXT_MESSAGE_BYTES)));
     }
 
     @Override

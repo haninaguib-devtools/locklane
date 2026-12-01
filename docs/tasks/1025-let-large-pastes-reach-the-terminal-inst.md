@@ -14,7 +14,8 @@ Pasting text larger than about 8 KB into a console tab (agent or shell) is silen
 - File/image paste uploads (#436) are untouched.
 
 ## Decisions made along the way
-- Engine: a `ServletServerContainerFactoryBean` in `WebSocketConfig` sets the container-wide max text message buffer to 1 MB. It is container-wide, so `/ws/events` gets the same higher ceiling; that socket only receives tiny client messages, so nothing changes for it in practice.
+- Engine: a `WebServerFactoryCustomizer<TomcatServletWebServerFactory>` in `WebSocketConfig` sets Tomcat's `org.apache.tomcat.websocket.textBufferSize` servlet-context init parameter to 1 MB. It is container-wide, so `/ws/events` gets the same higher ceiling; that socket only receives tiny client messages, so nothing changes for it in practice.
+- Dead end: a `ServletServerContainerFactoryBean` was tried first. It needs a live `ServerContainer`, so it broke application-context startup in every mock-web-environment test (`Attribute 'jakarta.websocket.server.ServerContainer' not found in ServletContext`); the factory customizer only runs when a real embedded Tomcat starts.
 - Client: `MAX_INPUT_CHUNK` = 2048 UTF-16 code units, at most 6144 UTF-8 bytes per frame, so a new client stays under even the old 8 KB default of an engine that has not been upgraded yet. A chunk boundary that would land after a high surrogate moves back by one.
 - `send` stops at the first frame that cannot go out (socket not open), rather than sending a later chunk after a missing earlier one.
 - The engine test sends over 24 KB in one frame as short heredoc lines (each under the tty's canonical line limit) and waits for `big-paste-42`, which only the shell's real output can contain. Verified it fails (no output in 10 s) with the buffer setting removed and passes with it.
