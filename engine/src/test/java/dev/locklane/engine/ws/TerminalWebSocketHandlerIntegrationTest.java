@@ -19,6 +19,8 @@ import java.util.List;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.function.Supplier;
 
+import static org.assertj.core.api.Assertions.assertThat;
+
 /**
  * Covers #7's done-when end to end, over a real network connection (not in-process):
  * a client attaches, exchanges terminal I/O, disconnects without killing the
@@ -57,6 +59,34 @@ class TerminalWebSocketHandlerIntegrationTest {
 
         session.sendMessage(new TextMessage("0echo hello-over-the-wire\n"));
         waitUntil(() -> client.combined().contains("hello-over-the-wire"), Duration.ofSeconds(5));
+
+        session.close();
+    }
+
+    @Test
+    void aPasteLargerThanTheContainersDefaultTextLimitReachesTheSession(@TempDir Path workDir) throws Exception {
+        String cookie = AuthenticatedWebSocketClients.loginAs(port, userRepository, passwordEncoder,
+                "ws-handler-big-paste", "password-big-paste");
+        String worktreeId = ownedWorktreeId("ws-handler-big-paste", "ws-worktree-big-paste");
+        RecordingHandler client = new RecordingHandler();
+        WebSocketSession session = AuthenticatedWebSocketClients.connect(client, cookie, uri(worktreeId, workDir));
+
+        // ~24 KB in one frame, shaped like the stack trace that exposed #1025: short
+        // tab-indented lines (each under the tty's canonical line limit), fed to a
+        // heredoc so the shell consumes them quietly. Only the arithmetic below
+        // proves the shell read past the end of the paste: its echoed source shows
+        // "$((40+2))", never "42".
+        StringBuilder paste = new StringBuilder("0cat > /dev/null <<'EOF'\n");
+        for (int line = 0; line < 300; line++) {
+            paste.append("\tat org.springframework.aop.framework.ReflectiveMethodInvocation.method").append(line).append("(Frame.java:").append(line)
+                    .append(")\n");
+        }
+        paste.append("EOF\necho big-paste-$((40+2))\n");
+        assertThat(paste.length()).isGreaterThan(3 * 8192);
+
+        session.sendMessage(new TextMessage(paste.toString()));
+        waitUntil(() -> client.combined().contains("big-paste-42"), Duration.ofSeconds(10));
+        assertThat(session.isOpen()).isTrue();
 
         session.close();
     }

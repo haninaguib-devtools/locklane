@@ -1,4 +1,4 @@
-import { TerminalSession } from './terminal-session';
+import { MAX_INPUT_CHUNK, splitInput, TerminalSession } from './terminal-session';
 
 // Session ids ("<projectId>-console[-<hex>]"), "<repo>-console-<hex>" worktree directories, the
 // /console and /consoles REST paths and the 'console' route segment below keep their persisted and
@@ -144,6 +144,45 @@ describe('TerminalSession', () => {
     session.send('ls\n');
 
     expect(socket.sent).toEqual(['0ls\n']);
+  });
+
+  it('splits a large paste into in-order input frames that reassemble exactly (#1025)', () => {
+    const { session, socket } = connect();
+    const paste = Array.from({ length: 217 }, (_, i) => `\tat com.example.Frame.method${i}(Frame.java:${i})`).join('\n');
+    expect(paste.length).toBeGreaterThan(MAX_INPUT_CHUNK * 2);
+
+    session.send(paste);
+
+    expect(socket.sent.length).toBeGreaterThan(1);
+    expect(socket.sent.every((frame) => frame.startsWith('0') && frame.length - 1 <= MAX_INPUT_CHUNK)).toBeTrue();
+    expect(socket.sent.map((frame) => frame.substring(1)).join('')).toEqual(paste);
+  });
+
+  it('keeps every input frame under 8 KB of UTF-8, even for multi-byte text (#1025)', () => {
+    const { session, socket } = connect();
+
+    session.send('€'.repeat(MAX_INPUT_CHUNK * 3));
+
+    for (const frame of socket.sent) {
+      expect(new TextEncoder().encode(frame).length).toBeLessThan(8192);
+    }
+  });
+
+  it('never splits a surrogate pair across input frames (#1025)', () => {
+    const input = 'a'.repeat(MAX_INPUT_CHUNK - 1) + '😀'.repeat(MAX_INPUT_CHUNK);
+
+    const chunks = splitInput(input);
+
+    expect(chunks.join('')).toEqual(input);
+    for (const chunk of chunks) {
+      expect(chunk.length).toBeLessThanOrEqual(MAX_INPUT_CHUNK);
+      expect(/^[\uDC00-\uDFFF]/.test(chunk)).toBeFalse();
+      expect(/[\uD800-\uDBFF]$/.test(chunk)).toBeFalse();
+    }
+  });
+
+  it('sends input that fits as one frame (#1025)', () => {
+    expect(splitInput('x'.repeat(MAX_INPUT_CHUNK))).toEqual(['x'.repeat(MAX_INPUT_CHUNK)]);
   });
 
   it('tags a resize with the resize type and cols x rows', () => {
