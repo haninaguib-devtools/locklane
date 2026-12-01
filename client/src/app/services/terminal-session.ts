@@ -11,6 +11,15 @@ const INPUT = '0';
 const RESIZE = '1';
 const FOCUS = '2';
 
+// The most UTF-16 code units one INPUT frame carries (#1025). The engine used to run
+// with the servlet container's default 8192-byte text-message limit, and a larger
+// frame -- any paste over about 8 KB -- made it close the socket, so the paste was
+// lost and the tab quietly reconnected. The engine now accepts far more, but input
+// is still split here so no single paste can reach any limit: 2048 code units are at
+// most 6144 UTF-8 bytes, under even the old 8 KB default. The engine writes each
+// frame to the PTY in arrival order, so the program sees the same bytes.
+export const MAX_INPUT_CHUNK = 2048;
+
 // Reconnect backoff (#279) — same shape as EventsService's, tuned for a per-tab
 // terminal socket rather than the one shared events channel.
 const INITIAL_BACKOFF_MS = 1000;
@@ -174,7 +183,11 @@ export class TerminalSession {
   }
 
   send(input: string): void {
-    this.sendFramed(INPUT, input);
+    for (const chunk of splitInput(input)) {
+      if (!this.sendFramed(INPUT, chunk)) {
+        return;
+      }
+    }
   }
 
   resize(cols: number, rows: number): void {
@@ -227,4 +240,31 @@ export class TerminalSession {
     }
     return false;
   }
+}
+
+/**
+ * Splits input into pieces of at most {@link MAX_INPUT_CHUNK} UTF-16 code units whose
+ * concatenation is the input (#1025), never cutting a surrogate pair in two -- a
+ * lone half would reach the engine as an unpaired surrogate and be written to the
+ * PTY as a replacement character. Input that fits is returned as a single piece.
+ */
+export function splitInput(input: string): string[] {
+  if (input.length <= MAX_INPUT_CHUNK) {
+    return [input];
+  }
+  const chunks: string[] = [];
+  let start = 0;
+  while (start < input.length) {
+    let end = Math.min(start + MAX_INPUT_CHUNK, input.length);
+    if (end < input.length && isHighSurrogate(input.charCodeAt(end - 1))) {
+      end--;
+    }
+    chunks.push(input.slice(start, end));
+    start = end;
+  }
+  return chunks;
+}
+
+function isHighSurrogate(code: number): boolean {
+  return code >= 0xd800 && code <= 0xdbff;
 }
