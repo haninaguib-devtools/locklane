@@ -20,6 +20,12 @@ here.
 - Fable weekly usage never shows: read `percent` from usage API `limits` entries (#848)
 - Ring the bell from Claude Code and Codex hooks by terminal path, not `/dev/tty` (#904)
 
+## v0.2.54 — 2026-12-20
+
+### Other
+- Let the workspace picker and open-agents dialog close on Esc and outside click (#1030, #1032)
+- Remember sidenav filters and the active workspace across restarts (#1029, #1031)
+
 ## v0.2.53 — 2026-12-01
 
 ### Other
