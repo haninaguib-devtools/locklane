@@ -1,4 +1,4 @@
-import { TestBed, fakeAsync, tick } from '@angular/core/testing';
+import { TestBed, fakeAsync, flushMicrotasks, tick } from '@angular/core/testing';
 import { provideHttpClient } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { provideRouter, Router } from '@angular/router';
@@ -310,6 +310,59 @@ describe('AgentSessionIndicatorComponent', () => {
 
     fixture.componentInstance.onKey({ key: 'Escape', preventDefault: () => {} } as KeyboardEvent);
 
+    expect(fixture.componentInstance.open()).toBeFalse();
+  });
+
+  // #1030: click -> microtasks drain -> change detection draws the popup, the real
+  // ordering. Focusing in a microtask found no listbox yet and left focus on the trigger.
+  it('moves focus into the listbox once the picker has rendered (#1030)', fakeAsync(() => {
+    const fixture = initWithEntries(['1-7-rename-toggle', '1-8-rename-toggle'], [issue(7, 'Seven'), issue(8, 'Eight')]);
+    fixture.detectChanges();
+
+    fixture.componentInstance.onTriggerClick();
+    flushMicrotasks();
+    fixture.detectChanges();
+
+    expect(document.activeElement).toBe(fixture.nativeElement.querySelector('.session-results'));
+    fixture.destroy();
+  }));
+
+  it('closes on Escape after a click on its header has moved focus out of the listbox (#1030)', fakeAsync(() => {
+    const fixture = initWithEntries(['1-7-rename-toggle', '1-8-rename-toggle'], [issue(7, 'Seven'), issue(8, 'Eight')]);
+    fixture.detectChanges();
+    fixture.componentInstance.onTriggerClick();
+    fixture.detectChanges();
+
+    (fixture.nativeElement.querySelector('.picker-head') as HTMLElement).click();
+    (document.activeElement as HTMLElement | null)?.blur();
+    document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    fixture.detectChanges();
+    flushMicrotasks();
+
+    expect(fixture.componentInstance.open()).toBeFalse();
+    expect(fixture.nativeElement.querySelector('.picker')).toBeNull();
+  }));
+
+  it('closes when the scrim is clicked', fakeAsync(() => {
+    const fixture = initWithEntries(['1-7-rename-toggle', '1-8-rename-toggle'], [issue(7, 'Seven'), issue(8, 'Eight')]);
+    fixture.detectChanges();
+    fixture.componentInstance.onTriggerClick();
+    fixture.detectChanges();
+
+    (fixture.nativeElement.querySelector('.scrim') as HTMLElement).click();
+    fixture.detectChanges();
+    flushMicrotasks();
+
+    expect(fixture.componentInstance.open()).toBeFalse();
+  }));
+
+  it('ignores a document Escape while closed (#1030)', () => {
+    const fixture = initWithEntries(['1-7-rename-toggle'], [issue(7, 'Seven')]);
+    const event = new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true });
+
+    document.body.dispatchEvent(event);
+
+    expect(event.defaultPrevented).toBeFalse();
     expect(fixture.componentInstance.open()).toBeFalse();
   });
 

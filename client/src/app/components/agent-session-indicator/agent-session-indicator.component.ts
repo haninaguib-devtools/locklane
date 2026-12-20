@@ -1,4 +1,4 @@
-import { Component, ElementRef, ViewChild, computed, effect, inject, signal } from '@angular/core';
+import { Component, ElementRef, HostListener, Injector, ViewChild, afterNextRender, computed, effect, inject, signal } from '@angular/core';
 import { toObservable, toSignal } from '@angular/core/rxjs-interop';
 import { Observable, catchError, combineLatest, distinctUntilChanged, EMPTY, map, merge, of, startWith, switchMap } from 'rxjs';
 import { AgentSessionsService } from '../../services/agent-sessions.service';
@@ -50,6 +50,7 @@ export class AgentSessionIndicatorComponent {
 
   @ViewChild('results') private readonly resultsRef?: ElementRef<HTMLElement>;
   @ViewChild('trigger') private readonly triggerRef?: ElementRef<HTMLElement>;
+  private readonly injector = inject(Injector);
 
   // The project list itself comes from CurrentProjectService (#309), shared with
   // the header -- fetched once, not re-fetched when an agent session opens or closes;
@@ -173,7 +174,10 @@ export class AgentSessionIndicatorComponent {
     this.open.set(next);
     if (next) {
       this.selected.set(0);
-      queueMicrotask(() => this.resultsRef?.nativeElement.focus());
+      // After the render that draws the popup, not a microtask (#1030): under zone.js a
+      // microtask queued here runs before change detection draws the `@if (open())`
+      // block, so the listbox did not exist yet and focus stayed on the trigger.
+      afterNextRender(() => this.resultsRef?.nativeElement.focus(), { injector: this.injector });
     } else {
       queueMicrotask(() => this.triggerRef?.nativeElement.focus());
     }
@@ -194,6 +198,19 @@ export class AgentSessionIndicatorComponent {
   close(): void {
     this.open.set(false);
     queueMicrotask(() => this.triggerRef?.nativeElement.focus());
+  }
+
+  // Escape closes the popup wherever focus has ended up (#1030) -- a click on its
+  // non-focusable header or `esc` keycap moves focus to the body, out of reach of the
+  // listbox's own (keydown). Inert while closed, so it never takes Escape from the
+  // terminal or another dialog.
+  @HostListener('document:keydown.escape', ['$event'])
+  onDocumentEscape(event: Event): void {
+    if (!this.open()) {
+      return;
+    }
+    event.preventDefault();
+    this.close();
   }
 
   // Arrow/enter/escape mirrors portstow's `open-shells.ts` `onKey`. Tab is

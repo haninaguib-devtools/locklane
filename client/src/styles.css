@@ -88,6 +88,9 @@ button {
   --titlebar-bottom: calc(var(--chrome-top) + env(titlebar-area-height, 0px));
 }
 
-.wco-active :is(button, a, input, select, textarea, [role='menu'], [role='tablist'], app-sidebar-resizer) {
+/* `.scrim` (#1030): the header popups' scrims live inside the draggable `.topbar`, so
+   without this a click on the header area while one is open dragged the window
+   instead of reaching the scrim's click-to-close. */
+.wco-active :is(button, a, input, select, textarea, [role='menu'], [role='tablist'], app-sidebar-resizer, .scrim) {
   -webkit-app-region: no-drag;
 }
