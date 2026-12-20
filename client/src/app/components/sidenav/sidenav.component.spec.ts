@@ -11,6 +11,7 @@ import { ProjectSectionStore } from '../../services/project-section-store';
 import { EventsService } from '../../services/events.service';
 import { CurrentProjectService } from '../../services/current-project.service';
 import { WorkspaceStore } from '../../services/workspace-store';
+import { SidenavFilterStore } from '../../services/sidenav-filter-store';
 import { IssuesService } from '../../services/issues.service';
 import { Project, TreeNode } from '../../models/issue.model';
 import { UsageSnapshot } from '../../models/usage.model';
@@ -54,6 +55,7 @@ describe('SidenavComponent', () => {
     // never leaks into what these tests see as "known".
     localStorage.removeItem('locklane.defaultAgent');
     localStorage.removeItem('locklane.workspaces');
+    localStorage.removeItem('locklane.sidenavFilters');
     visibleProjectIds = signal<number[] | null>(null);
     activeWorkspaceId = signal<string | null>(null);
     TestBed.configureTestingModule({
@@ -80,6 +82,7 @@ describe('SidenavComponent', () => {
     localStorage.removeItem('locklane.collapsedProjectSections');
     localStorage.removeItem('locklane.defaultAgent');
     localStorage.removeItem('locklane.workspaces');
+    localStorage.removeItem('locklane.sidenavFilters');
   });
 
   function tree(): TreeNode[] {
@@ -2491,7 +2494,8 @@ describe('SidenavComponent', () => {
       expect(fixture.componentInstance.hideShipped).toBeTrue();
       expect(filterInput(fixture).value).toBe('beta');
 
-      // Back to all projects: empty filter, default hide-shipped, and nothing saved.
+      // Back to all projects: its own set (#1029), still the defaults here, and changes
+      // save to that set rather than either workspace.
       activeWorkspaceId.set(null);
       fixture.detectChanges();
       tick();
@@ -2504,6 +2508,7 @@ describe('SidenavComponent', () => {
       fixture.detectChanges();
       expect(fixture.componentInstance.filterText).toBe('loose');
       expect(fixture.componentInstance.hideShipped).toBeFalse();
+      expect(TestBed.inject(SidenavFilterStore).get()).toEqual(jasmine.objectContaining({ filterText: 'loose', hideShipped: false }));
       expect(store.get(a.id)).toEqual(jasmine.objectContaining({ filterText: 'alpha two', hideShipped: true }));
       expect(store.get(b.id)).toEqual(jasmine.objectContaining({ filterText: 'beta', hideShipped: true }));
     }));
@@ -2534,6 +2539,74 @@ describe('SidenavComponent', () => {
       fixture.componentInstance.filterText = 'x';
       expect(fixture.componentInstance.filterText).toBe('x');
       expect(TestBed.inject(WorkspaceStore).list()).toEqual([]);
+    }));
+  });
+
+  describe('filters survive a reload (#1029)', () => {
+    it('with no workspace: all five filters are saved to localStorage as they change', fakeAsync(() => {
+      const fixture = init();
+      flushTree(1, tree());
+      const c = fixture.componentInstance;
+      c.filterText = 'child';
+      c.hideShipped = false;
+      c.toggleAuthor('octo');
+      c.toggleLabel('bug');
+      c.toggleHideLabel('wontfix');
+      // A fresh store reads localStorage, as a reload would.
+      expect(new SidenavFilterStore().get()).toEqual({
+        filterText: 'child',
+        hideShipped: false,
+        filterAuthors: ['octo'],
+        filterLabels: ['bug'],
+        hideLabels: ['wontfix'],
+      });
+    }));
+
+    it('with no workspace: a fresh sidenav starts with the saved filters', fakeAsync(() => {
+      localStorage.setItem(
+        'locklane.sidenavFilters',
+        JSON.stringify({ filterText: 'child', hideShipped: false, filterAuthors: ['octo'], filterLabels: ['bug'], hideLabels: ['wontfix'] }),
+      );
+      const fixture = init();
+      flushTree(1, tree());
+      fixture.detectChanges();
+      tick();
+      const c = fixture.componentInstance;
+      expect(c.filterText).toBe('child');
+      expect(c.hideShipped).toBeFalse();
+      expect(c.filterAuthors).toEqual(['octo']);
+      expect(c.filterLabels).toEqual(['bug']);
+      expect(c.hideLabels).toEqual(['wontfix']);
+    }));
+
+    it('a workspace keeps its own author and label filters, independent of "all projects"', fakeAsync(() => {
+      const store = TestBed.inject(WorkspaceStore);
+      const ws = store.create('A', [1]);
+      store.updateFilters(ws.id, { filterAuthors: ['ws-author'], hideLabels: ['ws-hidden'] });
+      TestBed.inject(SidenavFilterStore).update({ filterLabels: ['all-label'] });
+
+      activeWorkspaceId.set(ws.id);
+      const fixture = init();
+      flushTree(1, tree());
+      fixture.detectChanges();
+      tick();
+      const c = fixture.componentInstance;
+      expect(c.filterAuthors).toEqual(['ws-author']);
+      expect(c.filterLabels).toEqual([]);
+      expect(c.hideLabels).toEqual(['ws-hidden']);
+
+      // Ticking a label in the workspace saves to the workspace only.
+      c.toggleLabel('ws-hidden');
+      expect(store.get(ws.id)).toEqual(jasmine.objectContaining({ filterLabels: ['ws-hidden'], hideLabels: [] }));
+      expect(TestBed.inject(SidenavFilterStore).get().filterLabels).toEqual(['all-label']);
+
+      // Switching to all projects swaps in its own set.
+      activeWorkspaceId.set(null);
+      fixture.detectChanges();
+      tick();
+      expect(c.filterAuthors).toEqual([]);
+      expect(c.filterLabels).toEqual(['all-label']);
+      expect(c.hideLabels).toEqual([]);
     }));
   });
 });

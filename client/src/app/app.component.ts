@@ -1,5 +1,5 @@
 import { Component, HostListener, Injector, ViewChild, computed, inject } from '@angular/core';
-import { toSignal } from '@angular/core/rxjs-interop';
+import { takeUntilDestroyed, toSignal } from '@angular/core/rxjs-interop';
 import { Location } from '@angular/common';
 import { ActivatedRoute, NavigationEnd, Router, RouterLink } from '@angular/router';
 import { filter, map } from 'rxjs';
@@ -21,7 +21,14 @@ import { UpdateBannerComponent } from './components/update-banner/update-banner.
 import { ReleaseBannerComponent } from './components/release-banner/release-banner.component';
 import { AccentThemeStore } from './services/accent-theme-store';
 import { AuthService } from './services/auth.service';
-import { CurrentProjectService } from './services/current-project.service';
+import {
+  CurrentProjectService,
+  WORKSPACE_QUERY_PARAM,
+  isFocusedRoute,
+  workspaceIdOfRoute,
+} from './services/current-project.service';
+import { LastWorkspaceStore } from './services/last-workspace-store';
+import { WorkspaceStore } from './services/workspace-store';
 import { deriveProjectBackgroundTint } from './services/project-accent-tint';
 import { WindowChromeDirective } from './window-chrome.directive';
 import { SIDEBAR_DEFAULT_WIDTH, clampSidebarWidth } from './components/sidebar-resizer/sidebar-width';
@@ -66,6 +73,26 @@ export class AppComponent {
   // otherwise constructed lazily on first injection.
   private readonly accentTheme = inject(AccentThemeStore);
   private readonly injector = inject(Injector);
+  private readonly workspaceStore = inject(WorkspaceStore);
+  private readonly lastWorkspace = inject(LastWorkspaceStore);
+  // Whether this window's first navigation has been looked at yet (#1029): only that
+  // one may restore the remembered workspace.
+  private workspaceRestoreChecked = false;
+
+  constructor() {
+    this.router.events
+      .pipe(
+        filter((e): e is NavigationEnd => e instanceof NavigationEnd),
+        takeUntilDestroyed(),
+      )
+      .subscribe(() => this.trackWorkspace());
+    // Normally this component exists before the router's initial navigation ends, and
+    // the subscription above sees it; if that navigation already ended, look at it now
+    // rather than mistaking the user's first click for the launch.
+    if (this.router.navigated) {
+      this.trackWorkspace();
+    }
+  }
 
   // Injected lazily, on first read rather than as an eager field: this
   // service fetches the project list as soon as it exists (#309), and eagerly
@@ -173,6 +200,39 @@ export class AppComponent {
   // A project with no issue segment is the project's own summary page (#85).
   selectProject(projectId: number): void {
     this.router.navigate(['/projects', projectId, 'issues']);
+  }
+
+  /**
+   * Remembers the active workspace across restarts (#1029). The workspace lives in the
+   * URL's `ws=<id>` (#934/#935), and reopening the app lands on a URL without it -- so
+   * this window's first navigation, when it carries no `ws`, puts back the one this
+   * browser last had active (or stays on "all projects" if that was last, or if the
+   * remembered workspace has since been deleted). A URL that names a workspace always
+   * wins. Every navigation after that records what is active, so a later reopen
+   * restores it. A focused window (`focus=1`, #286) does neither: it shows the one
+   * project it was popped out for, in whatever workspace it was opened with.
+   */
+  private trackWorkspace(): void {
+    const root = this.router.routerState.snapshot.root;
+    const firstNavigation = !this.workspaceRestoreChecked;
+    this.workspaceRestoreChecked = true;
+    if (isFocusedRoute(root)) {
+      return;
+    }
+    const id = workspaceIdOfRoute(root);
+    if (firstNavigation && id === null) {
+      const remembered = this.lastWorkspace.get();
+      if (remembered !== null && this.workspaceStore.get(remembered)) {
+        this.router.navigate([], {
+          queryParams: { [WORKSPACE_QUERY_PARAM]: remembered },
+          queryParamsHandling: 'merge',
+          replaceUrl: true,
+        });
+        return;
+      }
+    }
+    // An id that names no stored workspace behaves like none (see CurrentProjectService).
+    this.lastWorkspace.set(id !== null && this.workspaceStore.get(id) ? id : null);
   }
 
   setSidebarWidth(width: number): void {
