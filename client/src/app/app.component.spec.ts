@@ -1164,4 +1164,80 @@ describe('AppComponent', () => {
       }
     }));
   });
+
+  describe('remembers the active workspace across restarts (#1029)', () => {
+    const LAST = 'locklane.lastWorkspace';
+    const WORKSPACES = 'locklane.workspaces';
+
+    beforeEach(() => {
+      localStorage.removeItem(LAST);
+      localStorage.setItem(
+        WORKSPACES,
+        JSON.stringify([
+          { id: 'ws-a', name: 'A', projectIds: [1] },
+          { id: 'ws-b', name: 'B', projectIds: [1] },
+        ]),
+      );
+    });
+    afterEach(() => {
+      localStorage.removeItem(LAST);
+      localStorage.removeItem(WORKSPACES);
+    });
+
+    // Not logged in: the workspace tracking is independent of the shell, so these
+    // never reach the backend.
+    function launchAt(url: string): Router {
+      const router = TestBed.inject(Router);
+      TestBed.createComponent(AppComponent);
+      router.navigateByUrl(url);
+      tick();
+      return router;
+    }
+
+    it('a launch on a URL with no ws restores the last active workspace', fakeAsync(() => {
+      localStorage.setItem(LAST, 'ws-b');
+      expect(launchAt('/').url).toBe('/?ws=ws-b');
+    }));
+
+    it('keeps the page the launch URL named while restoring', fakeAsync(() => {
+      localStorage.setItem(LAST, 'ws-a');
+      expect(launchAt('/projects/1/issues/7').url).toBe('/projects/1/issues/7?ws=ws-a');
+    }));
+
+    it('stays on all projects when that was last', fakeAsync(() => {
+      expect(launchAt('/').url).toBe('/');
+      expect(localStorage.getItem(LAST)).toBeNull();
+    }));
+
+    it('falls back to all projects when the remembered workspace no longer exists', fakeAsync(() => {
+      localStorage.setItem(LAST, 'gone');
+      expect(launchAt('/').url).toBe('/');
+      expect(localStorage.getItem(LAST)).toBeNull();
+    }));
+
+    it('a URL naming a workspace wins over the remembered one, and becomes the remembered one', fakeAsync(() => {
+      localStorage.setItem(LAST, 'ws-b');
+      expect(launchAt('/?ws=ws-a').url).toBe('/?ws=ws-a');
+      expect(localStorage.getItem(LAST)).toBe('ws-a');
+    }));
+
+    it('a focused window is neither switched into the remembered workspace nor recorded', fakeAsync(() => {
+      localStorage.setItem(LAST, 'ws-b');
+      const router = launchAt('/projects/1/console?focus=1');
+      expect(router.url).toBe('/projects/1/console?focus=1');
+      expect(localStorage.getItem(LAST)).toBe('ws-b');
+    }));
+
+    it('records each later switch, including back to all projects, and restores only once', fakeAsync(() => {
+      const router = launchAt('/');
+      router.navigateByUrl('/?ws=ws-a');
+      tick();
+      expect(localStorage.getItem(LAST)).toBe('ws-a');
+
+      router.navigateByUrl('/');
+      tick();
+      expect(router.url).toBe('/');
+      expect(localStorage.getItem(LAST)).toBeNull();
+    }));
+  });
 });

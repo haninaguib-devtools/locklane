@@ -9,6 +9,7 @@ import { GhLabel, GithubRefreshStatus, Project, TreeNode, TreeResponse } from '.
 import { IssuesService } from '../../services/issues.service';
 import { ProjectsService } from '../../services/projects.service';
 import { CurrentProjectService } from '../../services/current-project.service';
+import { SidenavFilterStore, SidenavFilters } from '../../services/sidenav-filter-store';
 import { WorkspaceStore } from '../../services/workspace-store';
 import { PinStore } from '../../services/pin-store';
 import { CollapseStore } from '../../services/collapse-store';
@@ -134,6 +135,8 @@ export class SidenavComponent implements OnInit, OnChanges, OnDestroy {
   private readonly currentProject = inject(CurrentProjectService);
   // Where the filters below live while a workspace is active (#938).
   private readonly workspaceStore = inject(WorkspaceStore);
+  // Where they live while none is (#1029): the "all projects" view's own saved set.
+  private readonly filterStore = inject(SidenavFilterStore);
   // Backs the section header's "+" picker (#886): its own choices (installed agents,
   // Settings default), the same store the agent session page's "+" already reads.
   readonly defaultAgentStore = inject(DefaultAgentStore);
@@ -186,10 +189,11 @@ export class SidenavComponent implements OnInit, OnChanges, OnDestroy {
   // very first load's failure (show the sidenav-wide `error` state, nothing to keep).
   private hasLoadedList = false;
 
-  // With no workspace active, neither persists across reloads, matching the old app
-  // (#22's Goal). While one is active (#938) both are read from and written to that
-  // workspace's record as they change -- the setters write through, and the effect in
-  // the constructor swaps the values in when the active workspace changes.
+  // All five filters below persist across reloads (#1029): while a workspace is active
+  // (#938) they are read from and written to that workspace's record, and with none
+  // active to SidenavFilterStore, the "all projects" view's own set. The setters (and
+  // the pickers' toggles) write through, and the effect in the constructor swaps the
+  // whole set in when the active workspace changes.
   private _filterText = '';
   private _hideShipped = true;
   get filterText(): string {
@@ -208,7 +212,7 @@ export class SidenavComponent implements OnInit, OnChanges, OnDestroy {
   }
   // The GitHub logins the author picker narrows the tree to (#930, multi-select since
   // #947) and the labels the label picker narrows it to (#947); empty is no filtering.
-  // Neither is stored in a workspace (#934): both are plain component state.
+  // Saved with the other filters since #1029, by the toggles below.
   filterAuthors: string[] = [];
   filterLabels: string[] = [];
   // The label picker's Hide column (#999): issues carrying any of these are dropped.
@@ -308,13 +312,16 @@ export class SidenavComponent implements OnInit, OnChanges, OnDestroy {
       }
     });
     // The filters follow the active workspace (#938): switching to one shows its saved
-    // values, back to all projects shows today's defaults. Runs on its first pass too,
-    // so a window opened straight into a workspace starts with that workspace's filters.
+    // values, back to all projects shows the "all projects" view's saved values (#1029).
+    // Runs on its first pass too, so a window starts with its view's saved filters.
     // Writes to the private fields, never the setters, so loading never saves back.
     effect(() => {
-      const workspace = this.activeWorkspace();
-      this._filterText = workspace?.filterText ?? '';
-      this._hideShipped = workspace?.hideShipped ?? true;
+      const filters = this.activeWorkspace() ?? untracked(() => this.filterStore.get());
+      this._filterText = filters.filterText;
+      this._hideShipped = filters.hideShipped;
+      this.filterAuthors = [...filters.filterAuthors];
+      this.filterLabels = [...filters.filterLabels];
+      this.hideLabels = [...filters.hideLabels];
     });
     this.agentSessionSub = merge(this.agentSessionsService.onOpened, this.agentSessionsService.onClosed).subscribe(() =>
       this.refreshAgentSessionIndicators(),
@@ -657,11 +664,16 @@ export class SidenavComponent implements OnInit, OnChanges, OnDestroy {
     return id === null ? null : this.workspaceStore.get(id);
   }
 
-  /** Saves a filter change onto the active workspace (#938); nothing is saved with none active. */
-  private saveFilters(filters: { filterText?: string; hideShipped?: boolean }): void {
+  /**
+   * Saves a filter change onto the active workspace (#938), or with none active onto the
+   * "all projects" view's own set (#1029).
+   */
+  private saveFilters(filters: Partial<SidenavFilters>): void {
     const workspace = untracked(() => this.activeWorkspace());
     if (workspace) {
       this.workspaceStore.updateFilters(workspace.id, filters);
+    } else {
+      this.filterStore.update(filters);
     }
   }
 
@@ -1164,6 +1176,7 @@ export class SidenavComponent implements OnInit, OnChanges, OnDestroy {
     this.filterAuthors = this.filterAuthors.includes(login)
       ? this.filterAuthors.filter((a) => a !== login)
       : [...this.filterAuthors, login];
+    this.saveFilters({ filterAuthors: this.filterAuthors });
   }
 
   // A label sits in at most one of the picker's Show and Hide columns (#999):
@@ -1173,6 +1186,7 @@ export class SidenavComponent implements OnInit, OnChanges, OnDestroy {
       ? this.filterLabels.filter((l) => l !== label)
       : [...this.filterLabels, label];
     this.hideLabels = this.hideLabels.filter((l) => l !== label);
+    this.saveFilters({ filterLabels: this.filterLabels, hideLabels: this.hideLabels });
   }
 
   toggleHideLabel(label: string): void {
@@ -1180,6 +1194,7 @@ export class SidenavComponent implements OnInit, OnChanges, OnDestroy {
       ? this.hideLabels.filter((l) => l !== label)
       : [...this.hideLabels, label];
     this.filterLabels = this.filterLabels.filter((l) => l !== label);
+    this.saveFilters({ filterLabels: this.filterLabels, hideLabels: this.hideLabels });
   }
 
   // Counted off the raw tree, before the text filter and hideShipped run (#186):

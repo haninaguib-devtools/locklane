@@ -1,17 +1,17 @@
 import { Injectable, signal } from '@angular/core';
+import { SidenavFilters, defaultSidenavFilters, normalizeSidenavFilters } from './sidenav-filter-store';
 
 const STORAGE_KEY = 'locklane.workspaces';
 
 /**
  * A workspace (#934): a named, saved view that narrows the app to a chosen subset of
- * projects and remembers its own sidenav filter settings.
+ * projects and remembers its own sidenav filter settings -- text and hide-shipped since
+ * #938, the author and label pickers too since #1029.
  */
-export interface Workspace {
+export interface Workspace extends SidenavFilters {
   id: string;
   name: string;
   projectIds: number[];
-  filterText: string;
-  hideShipped: boolean;
 }
 
 /**
@@ -44,8 +44,7 @@ export class WorkspaceStore {
       id: newId(),
       name,
       projectIds: unique(projectIds),
-      filterText: '',
-      hideShipped: true,
+      ...defaultSidenavFilters(),
     };
     this.update([...this.workspacesSignal(), workspace]);
     return workspace;
@@ -63,7 +62,7 @@ export class WorkspaceStore {
     this.patch(id, { projectIds: unique(projectIds) });
   }
 
-  updateFilters(id: string, filters: Partial<Pick<Workspace, 'filterText' | 'hideShipped'>>): void {
+  updateFilters(id: string, filters: Partial<SidenavFilters>): void {
     this.patch(id, filters);
   }
 
@@ -115,8 +114,8 @@ function normalize(w: Workspace): Workspace {
     id: w.id,
     name: w.name,
     projectIds: unique(w.projectIds.filter((id): id is number => typeof id === 'number')),
-    filterText: typeof w.filterText === 'string' ? w.filterText : '',
-    hideShipped: typeof w.hideShipped === 'boolean' ? w.hideShipped : true,
+    // A record saved before #1029 has no author/label lists: they load empty.
+    ...normalizeSidenavFilters(w),
   };
 }
 

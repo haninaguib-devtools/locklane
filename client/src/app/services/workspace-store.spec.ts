@@ -14,7 +14,17 @@ describe('WorkspaceStore (#935)', () => {
     const ws = store.create('Backend', [1, 2, 2]);
 
     expect(ws.id).toBeTruthy();
-    expect(ws).toEqual(jasmine.objectContaining({ name: 'Backend', projectIds: [1, 2], filterText: '', hideShipped: true }));
+    expect(ws).toEqual(
+      jasmine.objectContaining({
+        name: 'Backend',
+        projectIds: [1, 2],
+        filterText: '',
+        hideShipped: true,
+        filterAuthors: [],
+        filterLabels: [],
+        hideLabels: [],
+      }),
+    );
     expect(store.list()).toEqual([ws]);
     expect(store.get(ws.id)).toEqual(ws);
     expect(store.workspaces()).toEqual([ws]);
@@ -82,8 +92,33 @@ describe('WorkspaceStore (#935)', () => {
     );
 
     expect(new WorkspaceStore().list()).toEqual([
-      { id: 'a', name: 'A', projectIds: [1], filterText: '', hideShipped: true },
+      { id: 'a', name: 'A', projectIds: [1], filterText: '', hideShipped: true, filterAuthors: [], filterLabels: [], hideLabels: [] },
     ]);
+  });
+
+  it('loads a workspace saved before #1029 with empty author and label filters', () => {
+    localStorage.setItem(KEY, JSON.stringify([{ id: 'a', name: 'A', projectIds: [1], filterText: 'bug', hideShipped: false }]));
+
+    expect(new WorkspaceStore().get('a')).toEqual({
+      id: 'a',
+      name: 'A',
+      projectIds: [1],
+      filterText: 'bug',
+      hideShipped: false,
+      filterAuthors: [],
+      filterLabels: [],
+      hideLabels: [],
+    });
+  });
+
+  it('updateFilters saves the author and label filters, and they survive a reload (#1029)', () => {
+    const first = new WorkspaceStore();
+    const ws = first.create('A');
+    first.updateFilters(ws.id, { filterAuthors: ['octo'], filterLabels: ['bug'], hideLabels: ['wontfix'] });
+
+    expect(new WorkspaceStore().get(ws.id)).toEqual(
+      jasmine.objectContaining({ filterText: '', filterAuthors: ['octo'], filterLabels: ['bug'], hideLabels: ['wontfix'] }),
+    );
   });
 
   it('starts empty when storage holds garbage', () => {
