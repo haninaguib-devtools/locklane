@@ -1,4 +1,4 @@
-import { TestBed, fakeAsync, tick } from '@angular/core/testing';
+import { TestBed, fakeAsync, flushMicrotasks, tick } from '@angular/core/testing';
 import { provideHttpClient } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { Router, provideRouter } from '@angular/router';
@@ -262,6 +262,44 @@ describe('WorkspacePickerComponent (#936)', () => {
     tick();
     fixture.detectChanges();
     expect(router.url).toBe(`/projects/1/issues?ws=${ws.id}`);
+    expect(fixture.nativeElement.querySelector('.picker')).toBeNull();
+  }));
+  // #1030: the real ordering is click -> microtasks drain -> change detection draws the
+  // popup. Focusing in a microtask found no listbox yet and left focus on the trigger.
+  it('moves focus into the listbox once the popup has rendered (#1030)', fakeAsync(() => {
+    const fixture = mount('/projects/1/issues');
+
+    trigger(fixture).click();
+    flushMicrotasks();
+    fixture.detectChanges();
+
+    expect(document.activeElement).toBe(fixture.nativeElement.querySelector('.rows'));
+    fixture.destroy();
+  }));
+
+  it('closes on Escape after a click on its header has moved focus out of the listbox (#1030)', fakeAsync(() => {
+    const fixture = mount('/projects/1/issues');
+    trigger(fixture).click();
+    fixture.detectChanges();
+
+    (fixture.nativeElement.querySelector('.picker-head') as HTMLElement).click();
+    (document.activeElement as HTMLElement | null)?.blur();
+    document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    fixture.detectChanges();
+    flushMicrotasks();
+
+    expect(fixture.nativeElement.querySelector('.picker')).toBeNull();
+  }));
+
+  it('closes when the scrim is clicked', fakeAsync(() => {
+    const fixture = mount('/projects/1/issues');
+    trigger(fixture).click();
+    fixture.detectChanges();
+
+    (fixture.nativeElement.querySelector('.scrim') as HTMLElement).click();
+    fixture.detectChanges();
+    flushMicrotasks();
+
     expect(fixture.nativeElement.querySelector('.picker')).toBeNull();
   }));
 });
