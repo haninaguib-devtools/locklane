@@ -46,6 +46,10 @@ class IssueControllerRoutingTest {
     @MockitoBean
     private EventBroadcaster eventBroadcaster;
 
+    // #1035: the persistence-backed bean is outside this slice; a mock holds nothing.
+    @MockitoBean
+    private HeldIssues heldIssues;
+
     @Test
     void treeRouteResolvesToTheTreeEndpoint() throws Exception {
         GhIssueCache cache = new GhIssueCache(

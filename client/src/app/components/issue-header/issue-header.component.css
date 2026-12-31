@@ -53,3 +53,11 @@ h1 a:hover {
   color: var(--muted);
   background: var(--bg);
 }
+
+/* #1035: the issue was deleted on GitHub while something of it is still held here. */
+.deleted {
+  margin: 4px 0 0;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--danger);
+}

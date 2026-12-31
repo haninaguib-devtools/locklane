@@ -193,13 +193,31 @@ class GhIssueCacheIncrementalTest {
      * A repo whose change probe behaves like GitHub's: the ETag is the repo's version,
      * a matching one answers not-modified, and the newest updated_at comes back with it.
      */
-    static final class FakeRepo implements GhClient {
+    static class FakeRepo implements GhClient {
         final List<GhIssue> issues = new ArrayList<>();
         final List<Stamped<GhPullRequest>> pullRequests = new ArrayList<>();
         final List<String> calls = new ArrayList<>();
         int version = 1;
         boolean failFetches;
         List<GhIssue> lastIssuesReturned;
+        /** #1035: what {@link #issuePresence} answers per issue number; unlisted is {@code UNKNOWN}. */
+        final java.util.Map<Integer, IssuePresence> presence = new java.util.HashMap<>();
+        boolean failPresence;
+
+        @Override
+        public Optional<Totals> totals() {
+            calls.add("totals");
+            return Optional.of(new Totals(issues.size(), pullRequests.size()));
+        }
+
+        @Override
+        public IssuePresence issuePresence(int number) {
+            calls.add("presence " + number);
+            if (failPresence) {
+                throw new GhUnavailableException("simulated failure", null);
+            }
+            return presence.getOrDefault(number, IssuePresence.UNKNOWN);
+        }
 
         @Override
         public boolean supportsIncrementalRefresh() {

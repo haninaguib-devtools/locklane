@@ -1,4 +1,6 @@
-// Mirrors dev.locklane.engine.github.GhIssue.
+// Mirrors dev.locklane.engine.github.GhIssue. `state` is GitHub's own OPEN/CLOSED, or
+// DELETED (#1035) for an issue deleted on GitHub that still has a work area or a
+// running agent or shell here -- TreeNode.state below carries the same three.
 export interface GhIssue {
   number: number;
   title: string;

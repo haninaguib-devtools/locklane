@@ -20,12 +20,13 @@ import static org.mockito.Mockito.mock;
 /**
  * #995: the sidenav's refresh button ({@code tree?fresh=true}) makes the same cheap
  * refresh the scheduled poll does — one conditional probe when nothing changed, only
- * the changed issues otherwise — instead of re-fetching everything.
+ * the changed issues otherwise — instead of re-fetching everything. Since #1035 it also
+ * counts the repo's issues and PRs, one more small request.
  */
 class IssueControllerFreshRefreshTest {
 
     @Test
-    void aFreshTreeOnAWarmCacheWithNothingChangedMakesOnlyTheConditionalProbe(@TempDir Path root) throws IOException {
+    void aFreshTreeOnAWarmCacheWithNothingChangedMakesTheConditionalProbeAndOneCount(@TempDir Path root) throws IOException {
         FakeRepo repo = new FakeRepo();
         repo.issues.add(issue(1, "One", "2026-09-01T00:00:00Z"));
         Fixture fixture = new Fixture(root, repo);
@@ -34,7 +35,8 @@ class IssueControllerFreshRefreshTest {
 
         fixture.controller.tree(fixture.projectId, true);
 
-        assertThat(repo.calls).containsExactly("probe W/\"1\"");
+        // #1035 added the count: the one request that can show an issue was deleted.
+        assertThat(repo.calls).containsExactly("probe W/\"1\"", "totals");
     }
 
     @Test

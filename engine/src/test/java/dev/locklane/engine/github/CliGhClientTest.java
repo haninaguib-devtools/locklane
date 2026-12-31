@@ -295,6 +295,75 @@ class CliGhClientTest {
                 .hasMessageNotContaining("X-Github-Request-Id");
     }
 
+    // #1035: the two requests that show an issue was deleted.
+
+    @Test
+    void totalsAsksForTheReposIssueAndPullRequestCountsInOneRequest(@TempDir Path dir) throws Exception {
+        Path recorded = dir.resolve("args");
+        Path fakeGh = FakeGh.script(dir, """
+                printf '%%s\\n' "$@" > "%s"
+                echo '{"data": {"repository": {"issues": {"totalCount": 512}, "pullRequests": {"totalCount": 470}}}}'
+                """.formatted(recorded));
+        CliGhClient client = new CliGhClient(dir, null, fakeGh.toString(), Duration.ofSeconds(20));
+
+        assertThat(client.totals()).contains(new GhClient.Totals(512, 470));
+        assertThat(Files.readAllLines(recorded)).containsSequence("api", "graphql", "-F", "owner={owner}", "-F",
+                "name={repo}");
+        assertThat(Files.readString(recorded)).contains("totalCount").doesNotContain("pageSize");
+    }
+
+    @Test
+    void anIssueGitHubAnswers410ForIsGone(@TempDir Path dir) throws Exception {
+        Path recorded = dir.resolve("args");
+        Path fakeGh = FakeGh.script(dir, """
+                printf '%%s\\n' "$@" > "%s"
+                printf 'HTTP/2.0 410 Gone\\r\\nX-Github-Request-Id: 1\\r\\n\\r\\n{"message": "This issue was deleted", "status": "410"}'
+                echo 'gh: This issue was deleted (HTTP 410)' >&2
+                exit 1
+                """.formatted(recorded));
+        CliGhClient client = new CliGhClient(dir, null, fakeGh.toString(), Duration.ofSeconds(20));
+
+        assertThat(client.issuePresence(1029)).isEqualTo(GhClient.IssuePresence.GONE);
+        assertThat(Files.readAllLines(recorded)).containsExactly("api", "-i", "repos/{owner}/{repo}/issues/1029");
+    }
+
+    @Test
+    void anIssueGitHubAnswers404ForIsGone(@TempDir Path dir) throws Exception {
+        Path fakeGh = FakeGh.script(dir, """
+                printf 'HTTP/2.0 404 Not Found\\n\\n{"message": "Not Found"}'
+                echo 'gh: Not Found (HTTP 404)' >&2
+                exit 1
+                """);
+        CliGhClient client = new CliGhClient(dir, null, fakeGh.toString(), Duration.ofSeconds(20));
+
+        assertThat(client.issuePresence(7)).isEqualTo(GhClient.IssuePresence.GONE);
+    }
+
+    @Test
+    void aTransferredIssueWhoseRedirectGhFollowedIsPresent(@TempDir Path dir) throws Exception {
+        // gh follows GitHub's 301 and prints the response it ended at: the issue, in its new repository.
+        Path fakeGh = FakeGh.script(dir, """
+                printf 'HTTP/2.0 200 OK\\n\\n{"number": 3, "repository_url": "https://api.github.com/repos/acme/elsewhere"}'
+                """);
+        CliGhClient client = new CliGhClient(dir, null, fakeGh.toString(), Duration.ofSeconds(20));
+
+        assertThat(client.issuePresence(7)).isEqualTo(GhClient.IssuePresence.PRESENT);
+    }
+
+    @Test
+    void anIssueGitHubCouldNotBeAskedAboutIsAFailureNotAVerdict(@TempDir Path dir) throws Exception {
+        Path fakeGh = FakeGh.script(dir, """
+                printf 'HTTP/2.0 401 Unauthorized\\n\\n{"message": "Bad credentials"}'
+                echo 'gh: Bad credentials (HTTP 401)' >&2
+                exit 1
+                """);
+        CliGhClient client = new CliGhClient(dir, null, fakeGh.toString(), Duration.ofSeconds(20));
+
+        assertThatThrownBy(() -> client.issuePresence(7))
+                .isInstanceOf(GhClient.GhUnavailableException.class)
+                .hasMessageContaining("Bad credentials");
+    }
+
     @Test
     void moreThanAThousandIssuesArePagedThroughToTheEnd(@TempDir Path dir) throws Exception {
         // Eleven pages of 100: page n (cursor n) answers issues n*100+1..n*100+100.

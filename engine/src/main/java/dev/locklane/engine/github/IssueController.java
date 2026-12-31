@@ -1,6 +1,7 @@
 package dev.locklane.engine.github;
 
 import dev.locklane.engine.ws.EventBroadcaster;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PatchMapping;
@@ -28,9 +29,18 @@ public class IssueController {
     private final ProjectGhResources resources;
     private final EventBroadcaster eventBroadcaster;
 
-    public IssueController(ProjectGhResources resources, EventBroadcaster eventBroadcaster) {
+    private final HeldIssues heldIssues;
+
+    @Autowired
+    public IssueController(ProjectGhResources resources, EventBroadcaster eventBroadcaster, HeldIssues heldIssues) {
         this.resources = resources;
         this.eventBroadcaster = eventBroadcaster;
+        this.heldIssues = heldIssues;
+    }
+
+    /** Test-only: no work areas or sessions, so a deleted issue is simply no longer listed. */
+    public IssueController(ProjectGhResources resources, EventBroadcaster eventBroadcaster) {
+        this(resources, eventBroadcaster, HeldIssues.NONE);
     }
 
     @GetMapping
@@ -49,8 +59,11 @@ public class IssueController {
      * via {@code gh}, and wants it to show up immediately rather than waiting on the
      * next scheduled poll. It is the same cheap refresh the poll makes (#995): one
      * conditional change probe, then only the issues and PRs updated since the last
-     * fetch; an issue deleted or transferred away is left to the poll's daily full
-     * fetch. When that forced
+     * fetch — and then (#1035) one count of the repo's issues and PRs, which is what
+     * shows that an issue was deleted or transferred away and has everything fetched
+     * again; without it such an issue stayed until the poll's daily full fetch. An
+     * issue GitHub confirms was deleted stays in the tree, in state {@code DELETED},
+     * while a work area or a running agent or shell of it is still here. When that forced
      * fetch turns up a change, it broadcasts {@code issuesChanged} the same way the
      * scheduled {@code ProjectGhResources.refreshAll} does (#545), so other open
      * tabs learn about it too rather than only the caller that triggered it.
@@ -69,21 +82,29 @@ public class IssueController {
                 .map(ctx -> {
                     if (fresh) {
                         GhRefreshStatus before = ctx.cache().status();
-                        boolean changed = ctx.cache().refresh();
+                        boolean changed = ctx.cache().refreshOnRequest();
                         ProjectGhResources.broadcastStatusIfMoved(eventBroadcaster, projectId, before, ctx.cache().status());
                         if (changed) {
                             eventBroadcaster.broadcast("issuesChanged", Map.of("projectId", projectId));
                         }
                     }
-                    return ResponseEntity.ok(new TreeResponse(ctx.treeService().tree(), ctx.cache().status()));
+                    return ResponseEntity.ok(new TreeResponse(ctx.treeService().tree(heldIssues.numbers(projectId)), ctx.cache().status()));
                 })
                 .orElseGet(() -> ResponseEntity.notFound().build());
     }
 
+    /**
+     * A deleted issue that still has something held here (#1035) answers in state
+     * {@code DELETED}, as last seen, so its page still opens and says so; any other
+     * issue the cache does not list is a 404, as before.
+     */
     @GetMapping("/{number}")
     public ResponseEntity<GhIssue> detail(@PathVariable long projectId, @PathVariable int number) {
         return resources.forProject(projectId)
-                .flatMap(ctx -> ctx.cache().issue(number))
+                .flatMap(ctx -> ctx.cache().issue(number)
+                        .or(() -> heldIssues.numbers(projectId).contains(number)
+                                ? ctx.cache().deletedIssue(number)
+                                : Optional.empty()))
                 .map(ResponseEntity::ok)
                 .orElseGet(() -> ResponseEntity.notFound().build());
     }
