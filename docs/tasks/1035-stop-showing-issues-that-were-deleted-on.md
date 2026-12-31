@@ -66,6 +66,14 @@ none
   still remove it with git by hand; letting the button do it touches the ADR-102 guard.
 - Not verified against live GitHub: that deleting an issue leaves the change probe's ETag alone
   (assumed; the count check does not depend on it either way), and gh's exact output for a `410`.
+- `scripts/check.sh` (`./mvnw -B test`) fails on this Mac, as it does on `origin/main`: client 1114
+  of 1114 pass; engine 1121 run, 13 failures + 3 errors, every one in the environment-only set
+  #991's and #995's records name (no `setsid`, no `/bin/true`, PTY timing, git credential helper
+  setup): `BellHookCommandDetachedShapeTest` x2, `ProcessTreesTest` x1,
+  `ProjectAgentSessionWebSocketIntegrationTest` x1, `ProjectCheckoutServiceTest` x3,
+  `ProjectWorktreesServiceTest` x4, `SessionRegistryReattachTest` x1, `WorktreeCleanupSweeperTest` x3
+  (its live-session tests), `WorktreeCreationServiceTest` x1. Every `github` test class passes,
+  `DeletedIssueTest` included.
 
 ## Agents
 - work: claude-code / claude-fable-5-2
