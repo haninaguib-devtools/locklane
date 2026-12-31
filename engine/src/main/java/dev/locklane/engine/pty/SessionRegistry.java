@@ -15,6 +15,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 
+import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
@@ -316,13 +317,29 @@ public class SessionRegistry {
      * elsewhere) is {@code false} — never guessed from disk state.
      */
     public boolean hasLiveSessionIn(Path directory) {
-        Path normalized = directory.normalize();
+        Path normalized = resolved(directory);
         return sessions.keySet().stream()
                 .map(repository::find)
                 .flatMap(Optional::stream)
                 .map(WorktreeSessionRecord::workingDirectory)
-                .map(Path::normalize)
+                .map(SessionRegistry::resolved)
                 .anyMatch(sessionDirectory -> sessionDirectory.equals(normalized) || sessionDirectory.startsWith(normalized));
+    }
+
+    /**
+     * {@code path} with its symlinks followed (#1035), so one directory reached two ways
+     * compares equal: git reports a worktree by its real path, a session records the
+     * path it was opened with, and where those differ -- a workarea under a symlinked
+     * directory, or macOS's {@code /var} -- a live session went unseen and its worktree
+     * looked free to remove. A path that no longer exists is only normalized.
+     */
+    private static Path resolved(Path path) {
+        try {
+            return path.toRealPath();
+        } catch (IOException e) {
+            // silent: a directory that is gone has no real path; the recorded one is all there is.
+            return path.normalize();
+        }
     }
 
     /**

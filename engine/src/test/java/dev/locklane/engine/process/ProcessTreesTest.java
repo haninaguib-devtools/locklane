@@ -47,7 +47,7 @@ class ProcessTreesTest {
 
     @Test
     void anAlreadyExitedRootIsNotAnError() throws Exception {
-        Process root = new ProcessBuilder("/bin/true").start();
+        Process root = new ProcessBuilder("true").start(); // on PATH everywhere; /bin/true is not on macOS
         root.waitFor();
 
         assertThat(ProcessTrees.terminate(List.of(root.toHandle()), Duration.ofSeconds(1))).isEmpty();

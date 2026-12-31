@@ -14,6 +14,7 @@ import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Duration;
 import java.util.Arrays;
 import java.util.HashMap;
 import java.util.Locale;
@@ -21,6 +22,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.UnaryOperator;
@@ -86,6 +88,9 @@ public final class PtySession {
     // than the engine, whose exit takes the unit down. Raising a score needs no
     // privilege, and every process the session starts inherits it.
     static final int SESSION_OOM_SCORE_ADJ = 500;
+    /** How long a closed session's process is given to exit on its own before it is killed (#1035). */
+    private static final Duration CLOSE_GRACE = Duration.ofSeconds(2);
+
     private static final boolean OOM_SCORE_ADJ_SUPPORTED = Files.exists(Path.of("/proc/self/oom_score_adj"));
 
     private final String sessionId;
@@ -437,9 +442,31 @@ public final class PtySession {
         return merged;
     }
 
+    /**
+     * Ends the session's process. {@code destroy()} alone is not enough (#1035): a shell
+     * that is still starting up can miss the hangup -- seen with {@code zsh -i} on macOS
+     * closed within a moment of being opened, which then ran on for good with nobody
+     * attached. So a process still alive after {@link #CLOSE_GRACE} is killed outright,
+     * on its own thread: the caller, a request, never waits on it.
+     */
     void close() {
         if (closed.compareAndSet(false, true)) {
             process.destroy();
+            Thread.ofVirtual().name("pty-close-" + sessionId).start(this::killIfStillAlive);
+        }
+    }
+
+    private void killIfStillAlive() {
+        try {
+            if (process.waitFor(CLOSE_GRACE.toMillis(), TimeUnit.MILLISECONDS)) {
+                return;
+            }
+            log.warn("Session {}'s process {} outlived its close by {} ms; killing it", sessionId, process.pid(),
+                    CLOSE_GRACE.toMillis());
+            ProcessHandle.of(process.pid()).ifPresent(ProcessHandle::destroyForcibly);
+        } catch (InterruptedException e) {
+            // silent: the interrupt is re-raised; a closed session's process is left to closeAll's own sweep.
+            Thread.currentThread().interrupt();
         }
     }
 

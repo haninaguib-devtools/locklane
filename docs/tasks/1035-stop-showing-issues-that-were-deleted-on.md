@@ -66,14 +66,24 @@ none
   still remove it with git by hand; letting the button do it touches the ADR-102 guard.
 - Not verified against live GitHub: that deleting an issue leaves the change probe's ETag alone
   (assumed; the count check does not depend on it either way), and gh's exact output for a `410`.
-- `scripts/check.sh` (`./mvnw -B test`) fails on this Mac, as it does on `origin/main`: client 1114
-  of 1114 pass; engine 1121 run, 13 failures + 3 errors, every one in the environment-only set
-  #991's and #995's records name (no `setsid`, no `/bin/true`, PTY timing, git credential helper
-  setup): `BellHookCommandDetachedShapeTest` x2, `ProcessTreesTest` x1,
-  `ProjectAgentSessionWebSocketIntegrationTest` x1, `ProjectCheckoutServiceTest` x3,
-  `ProjectWorktreesServiceTest` x4, `SessionRegistryReattachTest` x1, `WorktreeCleanupSweeperTest` x3
-  (its live-session tests), `WorktreeCreationServiceTest` x1. Every `github` test class passes,
-  `DeletedIssueTest` included.
+- Scope widened by the human during the work (2026-12-31, "Fix them in 1035!"): the 16 engine tests
+  that failed on macOS — and had been written off as environment-only since #991 — are fixed here.
+  Two were real defects, fixed in the engine:
+  - `PtySession.close()`: a session closed within a moment of being opened left its shell
+    (`zsh -i`) running for good; `destroy()` alone was missed while the shell was still starting.
+    A process still alive 2 s after close is now killed, off the caller's thread.
+    (`SessionRegistryReattachTest.closeStopsTheSessionAndForgetsItsRecord`.)
+  - `SessionRegistry.hasLiveSessionIn`: compared paths as written, so a live session went unseen
+    when its directory was reached through a symlink (git reports the real path) and its worktree
+    looked free to remove. It now compares real paths. (`WorktreeCleanupSweeperTest` x3,
+    `WorktreeCreationServiceTest` x1, `ProjectWorktreesServiceTest` x2.)
+  The rest were tests reading the host instead of what they set up, fixed in the tests with their
+  assertions kept: `ProjectCheckoutServiceTest` x3 and `ProjectAgentSessionWebSocketIntegrationTest`
+  x1 (a host `GH_TOKEN` / `GIT_CONFIG_*` credential helper; now `git config --local`, and "no token
+  injected" means the host's own value), `ProjectWorktreesServiceTest` x2 (expected the symlinked
+  temp path), `ProcessTreesTest` (`/bin/true` → `true`), `BellHookCommandDetachedShapeTest` x2
+  (`setsid` program → the same `setsid(2)` through perl where the program is absent). No test was
+  skipped or loosened.
 
 ## Agents
 - work: claude-code / claude-fable-5-2

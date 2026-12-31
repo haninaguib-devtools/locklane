@@ -5,10 +5,16 @@ import com.pty4j.PtyProcessBuilder;
 import com.pty4j.unix.UnixPtyProcess;
 import org.junit.jupiter.api.Test;
 
+import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.time.Duration;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.List;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
@@ -76,11 +82,27 @@ class BellHookCommandDetachedShapeTest {
      * child's environment; left entirely absent otherwise.
      */
     private static Process detachedHookProcess(String slavePath) throws IOException {
-        ProcessBuilder builder = new ProcessBuilder("setsid", "sh", "-c", BELL_HOOK_COMMAND);
+        ProcessBuilder builder = new ProcessBuilder(detached("sh", "-c", BELL_HOOK_COMMAND));
         if (slavePath != null) {
             builder.environment().put("LOCKLANE_TTY", slavePath);
         }
         return builder.start();
+    }
+
+    /**
+     * {@code command} behind whatever this host has to start it in a new session:
+     * {@code setsid} where it exists, and the same {@code setsid(2)} call through perl
+     * where it does not (#1035) -- macOS ships no {@code setsid} program.
+     */
+    private static List<String> detached(String... command) {
+        boolean hasSetsid = Arrays.stream(System.getenv("PATH").split(File.pathSeparator))
+                .anyMatch(dir -> Files.isExecutable(Path.of(dir, "setsid")));
+        List<String> prefix = hasSetsid
+                ? List.of("setsid")
+                : List.of("perl", "-MPOSIX", "-e", "POSIX::setsid() != -1 or die \"setsid: $!\"; exec @ARGV or die \"exec: $!\"");
+        List<String> all = new ArrayList<>(prefix);
+        all.addAll(Arrays.asList(command));
+        return all;
     }
 
     /**

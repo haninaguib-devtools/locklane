@@ -818,14 +818,16 @@ class ProjectCheckoutServiceTest {
         Path workarea = tmp.resolve("workarea");
         run(tmp, "git", "init", "-q", workarea.toString());
         String expected = "\n" + ProjectCheckoutService.CREDENTIAL_HELPER_SCRIPT + "\n";
+        // --local throughout: what this checkout itself carries, whatever helper the
+        // machine running the test has configured for itself (#1035).
 
         assertThat(ProjectCheckoutService.configureCredentialHelper(workarea).failed()).isFalse();
-        assertThat(run(workarea, "git", "config", "--get-all", "credential.helper")).isEqualTo(expected);
+        assertThat(run(workarea, "git", "config", "--local", "--get-all", "credential.helper")).isEqualTo(expected);
 
         // Re-running on an already-configured checkout leaves exactly these two
         // entries -- never a growing list.
         assertThat(ProjectCheckoutService.configureCredentialHelper(workarea).failed()).isFalse();
-        assertThat(run(workarea, "git", "config", "--get-all", "credential.helper")).isEqualTo(expected);
+        assertThat(run(workarea, "git", "config", "--local", "--get-all", "credential.helper")).isEqualTo(expected);
     }
 
     @Test
@@ -837,7 +839,8 @@ class ProjectCheckoutServiceTest {
 
         // `git config --get` on an unset key exits 1 -- the run() test helper throws
         // on that, so this goes through bash to turn "unset" into a plain empty string.
-        assertThat(run(project.workareaPath(), "bash", "-c", "git config --get credential.helper || true").strip())
+        // --local: the checkout's own config, not a helper the host has set for itself (#1035).
+        assertThat(run(project.workareaPath(), "bash", "-c", "git config --local --get credential.helper || true").strip())
                 .isEmpty();
     }
 
@@ -973,7 +976,10 @@ class ProjectCheckoutServiceTest {
         assertThat(Files.readString(ghLog.resolve("calls"))).isEqualTo("repo create my-org/ambient --private\n");
         // No GH_TOKEN was injected: gh ran as whatever the host has active, exactly as
         // it always has when no account is chosen.
-        assertThat(Files.readString(ghLog.resolve("repo-create-env"))).isEqualTo("<unset>");
+        // "Whatever the host has" includes a GH_TOKEN the host itself exports (#1035).
+        String hostToken = System.getenv("GH_TOKEN");
+        assertThat(Files.readString(ghLog.resolve("repo-create-env")))
+                .isEqualTo(hostToken == null || hostToken.isEmpty() ? "<unset>" : hostToken);
     }
 
     @Test

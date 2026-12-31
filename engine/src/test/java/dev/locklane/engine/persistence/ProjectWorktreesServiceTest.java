@@ -44,7 +44,9 @@ class ProjectWorktreesServiceTest {
         List<ProjectWorktreesService.WorktreeRow> rows = service.listForProject(fx.projectId);
 
         assertThat(rows).containsExactly(
-                new ProjectWorktreesService.WorktreeRow(worktree.worktreeId(), 42, worktree.path().toString(), true, false));
+                // git reports a worktree by its real path (#1035): macOS's temp dir is a symlink.
+                new ProjectWorktreesService.WorktreeRow(worktree.worktreeId(), 42,
+                        worktree.path().toRealPath().toString(), true, false));
         // A different project id sees none of this project's rows.
         assertThat(service.listForProject(fx.projectId + 1)).isEmpty();
     }
@@ -189,7 +191,8 @@ class ProjectWorktreesServiceTest {
         List<ProjectWorktreesService.WorktreeRow> rows = service.listForProject(fx.projectId);
 
         assertThat(rows).containsExactly(
-                new ProjectWorktreesService.WorktreeRow(agentSession.worktreeId(), null, agentSession.path().toString(), true, false));
+                new ProjectWorktreesService.WorktreeRow(agentSession.worktreeId(), null,
+                        agentSession.path().toRealPath().toString(), true, false));
     }
 
     @Test
