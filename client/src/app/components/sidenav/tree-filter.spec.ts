@@ -65,6 +65,14 @@ describe('tree-filter', () => {
     expect(result[0].number).toBe(1);
   });
 
+  it('hideShipped keeps an issue deleted on GitHub (#1035): it is shown, not shipped', () => {
+    const tree = [task(1, 'Deleted, work area still here', 'DELETED'), task(2, 'Closed one', 'CLOSED')];
+
+    const result = filterTree(tree, '', true);
+
+    expect(result.map((n) => n.number)).toEqual([1]);
+  });
+
   it('hideShipped drops a closed initiative unless it has a surviving open child', () => {
     const shipped = initiative(1, 'Shipped umbrella', [task(2, 'Also closed', 'CLOSED')], 'CLOSED');
     const withOpenChild = initiative(

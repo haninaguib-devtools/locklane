@@ -44,6 +44,8 @@ public class ProjectGhResources {
     static final Duration DEFAULT_IDLE_INTERVAL = Duration.ofMinutes(5);
     /** How often a project's cache is re-fetched in full (#995), unless configured otherwise. */
     static final Duration DEFAULT_FULL_FETCH_INTERVAL = Duration.ofDays(1);
+    /** How often the poll compares the repo's counts with a project's cache (#1035), unless configured otherwise. */
+    static final Duration DEFAULT_DELETION_CHECK_INTERVAL = Duration.ofMinutes(5);
 
     private final ProjectRepository projectRepository;
     private final GhAccountRepository ghAccountRepository;
@@ -55,6 +57,7 @@ public class ProjectGhResources {
     private final Clock clock;
     private final Duration idleInterval;
     private final Duration fullFetchInterval;
+    private final Duration deletionCheckInterval;
     private final Executor connectRefreshExecutor;
     // #991: one refreshAll at a time -- the scheduled tick and a connect-triggered one.
     private final ReentrantLock refreshing = new ReentrantLock();
@@ -65,10 +68,11 @@ public class ProjectGhResources {
     public ProjectGhResources(ProjectRepository projectRepository, GhAccountRepository ghAccountRepository,
             TokenCipher tokenCipher, EventBroadcaster eventBroadcaster,
             @Value("${locklane.github.issue-poll.idle-interval-ms:300000}") long idleIntervalMs,
-            @Value("${locklane.github.issue-poll.full-refresh-interval-ms:86400000}") long fullFetchIntervalMs) {
+            @Value("${locklane.github.issue-poll.full-refresh-interval-ms:86400000}") long fullFetchIntervalMs,
+            @Value("${locklane.github.issue-poll.deletion-check-interval-ms:300000}") long deletionCheckIntervalMs) {
         this(projectRepository, ghAccountRepository, tokenCipher, eventBroadcaster, CliGhClient::new,
                 Clock.systemUTC(), Duration.ofMillis(idleIntervalMs), Duration.ofMillis(fullFetchIntervalMs),
-                ProjectGhResources::refreshOnItsOwnThread);
+                Duration.ofMillis(deletionCheckIntervalMs), ProjectGhResources::refreshOnItsOwnThread);
         // Only here, the production path: the test constructors' broadcasters have no
         // clients, and a test drives clientConnected() itself.
         eventBroadcaster.onClientConnected(this::clientConnected);
@@ -100,6 +104,15 @@ public class ProjectGhResources {
     ProjectGhResources(ProjectRepository projectRepository, GhAccountRepository ghAccountRepository,
             TokenCipher tokenCipher, EventBroadcaster eventBroadcaster, BiFunction<Path, String, GhClient> clientFactory,
             Clock clock, Duration idleInterval, Duration fullFetchInterval, Executor connectRefreshExecutor) {
+        this(projectRepository, ghAccountRepository, tokenCipher, eventBroadcaster, clientFactory, clock, idleInterval,
+                fullFetchInterval, DEFAULT_DELETION_CHECK_INTERVAL, connectRefreshExecutor);
+    }
+
+    /** Test-only (#1035): as above, with the deletion-check interval too. */
+    ProjectGhResources(ProjectRepository projectRepository, GhAccountRepository ghAccountRepository,
+            TokenCipher tokenCipher, EventBroadcaster eventBroadcaster, BiFunction<Path, String, GhClient> clientFactory,
+            Clock clock, Duration idleInterval, Duration fullFetchInterval, Duration deletionCheckInterval,
+            Executor connectRefreshExecutor) {
         this.projectRepository = projectRepository;
         this.ghAccountRepository = ghAccountRepository;
         this.tokenCipher = tokenCipher;
@@ -108,6 +121,7 @@ public class ProjectGhResources {
         this.clock = clock;
         this.idleInterval = idleInterval;
         this.fullFetchInterval = fullFetchInterval;
+        this.deletionCheckInterval = deletionCheckInterval;
         this.connectRefreshExecutor = connectRefreshExecutor;
     }
 
@@ -189,6 +203,12 @@ public class ProjectGhResources {
      * still answers 401 tells the renewer, which marks the account as needing
      * reconnection so nothing retries it again.
      *
+     * <p>Once per deletion-check interval (#1035, {@code
+     * locklane.github.issue-poll.deletion-check-interval-ms}, 5 min by default) a
+     * project's refresh also compares the repo's issue and PR counts with its cache, and
+     * fetches everything again when they disagree -- how an issue deleted on GitHub
+     * leaves the sidenav without waiting for the daily full fetch.
+     *
      * <p>Only runs when {@link #refreshDue} says so (#991): every tick while a browser is
      * connected to the events channel, and once per idle interval while none is.
      */
@@ -259,12 +279,12 @@ public class ProjectGhResources {
                 }
                 ProjectGhContext context = found.get();
                 GhRefreshStatus before = context.cache().status();
-                boolean changed = context.cache().refreshOnSchedule(fullFetchInterval);
+                boolean changed = context.cache().refreshOnSchedule(fullFetchInterval, deletionCheckInterval);
                 GhRefreshStatus after = context.cache().status();
                 if (isBadCredentials(after) && credentialRenewer.renewForProject(projectId)) {
                     Optional<ProjectGhContext> rebuilt = forProject(projectId);
                     if (rebuilt.isPresent()) {
-                        changed = rebuilt.get().cache().refreshOnSchedule(fullFetchInterval);
+                        changed = rebuilt.get().cache().refreshOnSchedule(fullFetchInterval, deletionCheckInterval);
                         after = rebuilt.get().cache().status();
                         if (isBadCredentials(after)) {
                             credentialRenewer.renewalDidNotHelp(projectId);

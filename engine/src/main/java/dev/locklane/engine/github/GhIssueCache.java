@@ -15,6 +15,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.ToIntFunction;
 import java.util.regex.Matcher;
@@ -50,6 +51,20 @@ public class GhIssueCache {
     private String watermark;
     // #995: when the last successful full fetch finished; null until one has.
     private Instant lastFullFetchAt;
+    // #1035: when the repo's counts were last compared with the cache; null until then.
+    private Instant lastCountCheckAt;
+    // #1035: how far GitHub's counts stood from a full listing right after one. Zero
+    // unless GitHub counts something it does not list; the same gap again is no news.
+    private int issueDrift;
+    private int pullRequestDrift;
+    // #1035: issues a full fetch stopped listing, as last seen -- the title a deleted
+    // issue is still shown under while something of it is held here.
+    private final Map<Integer, GhIssue> vanished = new ConcurrentHashMap<>();
+    // #1035: what GitHub answered when asked whether a missing issue was deleted.
+    private final Map<Integer, Boolean> confirmedGone = new ConcurrentHashMap<>();
+
+    /** The state a deleted issue is reported in (#1035) -- never one GitHub itself uses. */
+    public static final String DELETED = "DELETED";
 
     public GhIssueCache(GhClient ghClient) {
         this(ghClient, Clock.systemUTC());
@@ -80,7 +95,17 @@ public class GhIssueCache {
      * fetches everything.
      */
     boolean refresh() {
-        return refresh(true, false);
+        return refresh(true, false, false);
+    }
+
+    /**
+     * A person asked for current data (#1035): {@link #refresh()}, and then one more
+     * cheap request comparing the repo's issue and PR counts with what is cached. A
+     * mismatch means something cached no longer exists — deleted, or transferred away —
+     * which no "updated since" fetch reports, so everything is fetched again in full.
+     */
+    boolean refreshOnRequest() {
+        return refresh(true, false, true);
     }
 
     /**
@@ -90,7 +115,7 @@ public class GhIssueCache {
      * only what changed since the last fetch.
      */
     boolean refreshAfterWrite() {
-        return refresh(false, false);
+        return refresh(false, false, false);
     }
 
     /**
@@ -99,7 +124,7 @@ public class GhIssueCache {
      * incremental fetch cannot see.
      */
     boolean refreshFully() {
-        return refresh(false, true);
+        return refresh(false, true, false);
     }
 
     /**
@@ -109,19 +134,37 @@ public class GhIssueCache {
      * after starting is too.
      */
     boolean refreshOnSchedule(Duration fullFetchInterval) {
-        Instant last;
+        return refreshOnSchedule(fullFetchInterval, null);
+    }
+
+    /**
+     * As {@link #refreshOnSchedule(Duration)}, and (#1035) the incremental refresh also
+     * compares counts, as {@link #refreshOnRequest()} does, once {@code
+     * deletionCheckInterval} has passed since the last comparison — so a deleted issue
+     * leaves an open sidenav within that interval with nobody clicking anything.
+     * {@code null} never compares.
+     */
+    boolean refreshOnSchedule(Duration fullFetchInterval, Duration deletionCheckInterval) {
+        Instant lastFull;
+        Instant lastCount;
         synchronized (this) {
-            last = lastFullFetchAt;
+            lastFull = lastFullFetchAt;
+            lastCount = lastCountCheckAt;
         }
-        boolean due = last == null || !Duration.between(last, clock.instant()).minus(fullFetchInterval).isNegative();
-        return due ? refreshFully() : refresh();
+        Instant now = clock.instant();
+        if (lastFull == null || !Duration.between(lastFull, now).minus(fullFetchInterval).isNegative()) {
+            return refreshFully();
+        }
+        boolean countsDue = deletionCheckInterval != null
+                && (lastCount == null || !Duration.between(lastCount, now).minus(deletionCheckInterval).isNegative());
+        return refresh(true, false, countsDue);
     }
 
     /**
      * Synchronized (#991) so the scheduled poll and a request-driven refresh never
      * interleave their reads and writes of the ETag and watermark below.
      */
-    private synchronized boolean refresh(boolean conditional, boolean full) {
+    private synchronized boolean refresh(boolean conditional, boolean full, boolean compareCounts) {
         List<GhIssue> previousIssues = cachedIssues.get();
         List<GhPullRequest> previousPullRequests = cachedPullRequests.get();
         try {
@@ -135,24 +178,50 @@ public class GhIssueCache {
                 boolean incremental = !full && previousIssues != null && previousPullRequests != null
                         && etag != null && watermark != null;
                 GhClient.ChangeProbe probe = ghClient.probeChanges(incremental && conditional ? etag : null);
-                if (!probe.modified()) {
+                if (!probe.modified() && !compareCounts) {
                     recordSuccess();
                     return false;
                 }
-                if (incremental) {
+                boolean fetchedFully = false;
+                if (!probe.modified()) {
+                    // A 304 is only ever the answer to an incremental probe.
+                    freshIssues = previousIssues;
+                    freshPullRequests = previousPullRequests;
+                } else if (incremental) {
                     freshIssues = merge(previousIssues, ghClient.issuesUpdatedSince(watermark), GhIssue::number);
                     freshPullRequests = merge(previousPullRequests, ghClient.pullRequestsUpdatedSince(watermark),
                             GhPullRequest::number);
                 } else {
                     freshIssues = merge(List.of(), ghClient.issues(), GhIssue::number);
                     freshPullRequests = merge(List.of(), ghClient.pullRequests(), GhPullRequest::number);
+                    fetchedFully = true;
+                }
+                if (compareCounts && !fetchedFully) {
+                    // #1035: an incremental fetch only ever adds and replaces, so a
+                    // cache holding more than GitHub counts is holding something gone.
+                    Optional<GhClient.Totals> totals = ghClient.totals();
+                    lastCountCheckAt = clock.instant();
+                    if (totals.isPresent()
+                            && (totals.get().issues() - freshIssues.size() != issueDrift
+                            || totals.get().pullRequests() - freshPullRequests.size() != pullRequestDrift)) {
+                        freshIssues = merge(List.of(), ghClient.issues(), GhIssue::number);
+                        freshPullRequests = merge(List.of(), ghClient.pullRequests(), GhPullRequest::number);
+                        fetchedFully = true;
+                        issueDrift = totals.get().issues() - freshIssues.size();
+                        pullRequestDrift = totals.get().pullRequests() - freshPullRequests.size();
+                    }
+                }
+                if (fetchedFully) {
                     lastFullFetchAt = clock.instant();
                 }
-                // Only now that the fetch succeeded: a failed one must leave the old
-                // ETag in place, so the next probe still sees the change it missed.
-                etag = probe.etag();
-                watermark = probe.newestUpdatedAt();
+                if (probe.modified()) {
+                    // Only now that the fetch succeeded: a failed one must leave the old
+                    // ETag in place, so the next probe still sees the change it missed.
+                    etag = probe.etag();
+                    watermark = probe.newestUpdatedAt();
+                }
             }
+            rememberVanished(previousIssues, freshIssues);
             cachedIssues.set(freshIssues);
             cachedPullRequests.set(freshPullRequests);
             recordSuccess();
@@ -165,6 +234,75 @@ public class GhIssueCache {
             recordFailure(e);
             return false;
         }
+    }
+
+    /**
+     * Keeps the last sight of every issue this fetch stopped listing (#1035), and
+     * forgets every earlier "still exists" answer -- a full fetch is the moment that
+     * could have changed. Nothing here asks GitHub anything: {@link #deletedIssue} does,
+     * and only for an issue somebody still holds something of.
+     */
+    private void rememberVanished(List<GhIssue> previous, List<GhIssue> fresh) {
+        if (previous == null || previous == fresh) {
+            return;
+        }
+        Set<Integer> listed = new HashSet<>();
+        for (GhIssue issue : fresh) {
+            listed.add(issue.number());
+        }
+        boolean lost = false;
+        for (GhIssue issue : previous) {
+            if (!listed.contains(issue.number())) {
+                vanished.put(issue.number(), issue);
+                lost = true;
+            }
+        }
+        vanished.keySet().removeAll(listed);
+        confirmedGone.keySet().removeAll(listed);
+        if (lost) {
+            confirmedGone.values().removeIf(gone -> !gone);
+        }
+    }
+
+    /**
+     * Issue {@code number} as last seen, in state {@link #DELETED}, when the cache no
+     * longer lists it and GitHub confirms it was deleted (#1035) — for an issue whose
+     * work area or agent is still here, which is shown as deleted rather than dropped.
+     * Empty for an issue that is listed, one GitHub still answers for (transferred to
+     * another repository: not deleted), and whenever GitHub could not be asked. Asks
+     * GitHub once per issue; an issue first missed after a restart has no last sight,
+     * and comes back with a placeholder title.
+     */
+    public Optional<GhIssue> deletedIssue(int number) {
+        List<GhIssue> snapshot = cachedIssues.get();
+        if (snapshot == null || snapshot.stream().anyMatch(issue -> issue.number() == number)) {
+            return Optional.empty();
+        }
+        Boolean gone = confirmedGone.get(number);
+        if (gone == null) {
+            if (status.get().failing()) {
+                return Optional.empty(); // GitHub is not answering; do not make a request wait on it
+            }
+            try {
+                GhClient.IssuePresence presence = ghClient.issuePresence(number);
+                if (presence == GhClient.IssuePresence.UNKNOWN) {
+                    return Optional.empty();
+                }
+                gone = presence == GhClient.IssuePresence.GONE;
+                confirmedGone.put(number, gone);
+            } catch (GhClient.GhUnavailableException e) {
+                log.warn("Could not ask whether issue {} was deleted; not reporting it as deleted", number, e);
+                return Optional.empty();
+            }
+        }
+        if (!gone) {
+            return Optional.empty();
+        }
+        GhIssue seen = vanished.get(number);
+        return Optional.of(seen == null
+                ? new GhIssue(number, "Deleted issue", DELETED, List.of(), "", "", "", null, "")
+                : new GhIssue(seen.number(), seen.title(), DELETED, seen.labels(), seen.body(), seen.createdAt(),
+                        seen.updatedAt(), null, seen.author()));
     }
 
     /**

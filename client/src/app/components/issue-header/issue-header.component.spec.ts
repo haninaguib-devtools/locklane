@@ -73,6 +73,14 @@ describe('IssueHeaderComponent rendering', () => {
     expect(el.querySelector('h1 .number')!.textContent!.trim()).toBe('#7');
   });
 
+  it('says so when the issue was deleted on GitHub (#1035), and only then', () => {
+    expect(render(gh(), null).querySelector('.deleted')).toBeNull();
+
+    const el = render(gh({ state: 'DELETED' }), null);
+
+    expect(el.querySelector('.deleted')!.textContent).toContain('deleted on GitHub');
+  });
+
   it('renders the title as plain text when no repo web URL is known', () => {
     const el = render(gh(), null);
 

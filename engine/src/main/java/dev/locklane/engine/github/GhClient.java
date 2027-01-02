@@ -46,6 +46,26 @@ public interface GhClient {
         throw new UnsupportedOperationException();
     }
 
+    /**
+     * How many issues and how many PRs the repo has right now, in one cheap request
+     * (#1035) — what tells {@link GhIssueCache} that something it still holds is gone,
+     * which no "updated since" fetch can. Default empty: a client that cannot say is
+     * never asked to prove a deletion.
+     */
+    default Optional<Totals> totals() {
+        return Optional.empty();
+    }
+
+    /**
+     * Whether issue {@code number} still exists (#1035). {@link IssuePresence#GONE} only
+     * when GitHub itself says so — {@code 410} "This issue was deleted", or {@code 404};
+     * an issue transferred to another repository redirects and is
+     * {@link IssuePresence#PRESENT}. Default {@link IssuePresence#UNKNOWN}.
+     */
+    default IssuePresence issuePresence(int number) {
+        return IssuePresence.UNKNOWN;
+    }
+
     /** One PR's reviews and CI status, or empty if it does not exist. */
     Optional<GhPullRequestDetail> pullRequestDetail(int number);
 
@@ -79,6 +99,20 @@ public interface GhClient {
         static ChangeProbe notModified() {
             return new ChangeProbe(false, null, null);
         }
+    }
+
+    /** What {@link #totals} learned (#1035): the repo's issue and PR counts, open and closed together. */
+    record Totals(int issues, int pullRequests) {
+    }
+
+    /** What {@link #issuePresence} learned (#1035). */
+    enum IssuePresence {
+        /** GitHub answered for it — here, or wherever it was transferred to. */
+        PRESENT,
+        /** GitHub answered 410 or 404: it was deleted. */
+        GONE,
+        /** This client cannot tell. */
+        UNKNOWN
     }
 
     /** Thrown when gh fails, or its output cannot be parsed. */

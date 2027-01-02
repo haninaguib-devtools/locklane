@@ -39,6 +39,27 @@ class IssueWorktreeServiceTest {
     }
 
     @Test
+    void issueNumbersWithSessionsAreThisProjectsIssuesOnlyWhoeverAttached(@TempDir Path dbDir) {
+        // #1035: what keeps a deleted issue shown -- not a per-user listing.
+        createProject(dbDir, "alice", "one"); // project 1
+        createProject(dbDir, "alice", "two"); // project 2
+        WorktreeSessionRepository repository = TestSqliteDatabases.newRepository(dbDir);
+        Instant now = Instant.parse("2026-08-25T12:00:00Z");
+        repository.recordAttach("1-174-rename-toggle", dbDir.resolve("wt1"), now, "alice");
+        repository.recordAttach("1-174-other-attempt", dbDir.resolve("wt2"), now, "bob");
+        repository.recordAttach("1-175-something", dbDir.resolve("wt3"), now, "alice");
+        repository.recordAttach("2-9-unrelated-repo", dbDir.resolve("wt4"), now, "alice");
+        repository.recordAttach("1-console-abc", dbDir.resolve("wt5"), now, "alice");
+        repository.recordAttach("main", dbDir.resolve("wt6"), now, "alice");
+
+        IssueWorktreeService service = service(dbDir, repository);
+
+        assertThat(service.issueNumbersWithSessions(1)).containsExactly(174, 175);
+        assertThat(service.issueNumbersWithSessions(2)).containsExactly(9);
+        assertThat(service.issueNumbersWithSessions(3)).isEmpty();
+    }
+
+    @Test
     void aDifferentProjectWithTheSameIssueNumberIsExcluded(@TempDir Path dbDir) {
         createProject(dbDir, "alice", "one"); // project 1
         createProject(dbDir, "alice", "two"); // project 2, also alice's

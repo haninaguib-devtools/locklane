@@ -85,7 +85,10 @@ class ProjectAgentSessionWebSocketIntegrationTest {
 
         WebSocketSession session = AuthenticatedWebSocketClients.connect(client, cookie, agentSessionUri(projectId, workDir));
         session.sendMessage(new TextMessage("0echo token-is-[$GH_TOKEN]\n"));
-        waitUntil(() -> client.combined().contains("token-is-[]"), Duration.ofSeconds(5));
+        // Nothing stored means nothing injected: the shell sees what the engine's own
+        // environment has, which on a host that exports GH_TOKEN itself is that (#1035).
+        String hostToken = System.getenv("GH_TOKEN") == null ? "" : System.getenv("GH_TOKEN");
+        waitUntil(() -> client.combined().contains("token-is-[" + hostToken + "]"), Duration.ofSeconds(5));
 
         session.close();
     }

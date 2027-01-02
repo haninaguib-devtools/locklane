@@ -69,6 +69,14 @@ public class CliGhClient implements GhClient {
               }
             }""";
 
+    private static final String TOTALS_QUERY = """
+            query($owner: String!, $name: String!) {
+              repository(owner: $owner, name: $name) {
+                issues { totalCount }
+                pullRequests { totalCount }
+              }
+            }""";
+
     private static final String PULL_REQUESTS_QUERY = pullRequestsQuery("CREATED_AT");
 
     private static final String PULL_REQUESTS_BY_UPDATE_QUERY = pullRequestsQuery("UPDATED_AT");
@@ -217,6 +225,40 @@ public class CliGhClient implements GhClient {
         return pageInfo.path("hasNextPage").asBoolean(false) ? pageInfo.path("endCursor").asText(null) : null;
     }
 
+    /** One GraphQL request (#1035): the repo's issue and PR counts, no items. */
+    @Override
+    public Optional<Totals> totals() {
+        JsonNode repository = graphql(List.of("api", "graphql",
+                "-F", "owner={owner}", "-F", "name={repo}", "-f", "query=" + TOTALS_QUERY));
+        JsonNode issues = repository.path("issues").path("totalCount");
+        JsonNode pullRequests = repository.path("pullRequests").path("totalCount");
+        if (!issues.isInt() || !pullRequests.isInt()) {
+            throw new GhUnavailableException("gh api graphql returned no issue or PR count", null);
+        }
+        return Optional.of(new Totals(issues.asInt(), pullRequests.asInt()));
+    }
+
+    /**
+     * {@code GET /issues/<number>} (#1035), read by the status line {@code -i} prints,
+     * as {@link #probeChanges} reads its 304: 410 ("This issue was deleted") and 404 are
+     * {@link IssuePresence#GONE}. gh follows the redirect GitHub answers for a
+     * transferred issue, so that one ends in a 200 and is {@link IssuePresence#PRESENT}.
+     * Any other failure is a failure, never a verdict.
+     */
+    @Override
+    public IssuePresence issuePresence(int number) {
+        ProcessOutcome outcome = runForOutcome("api", "-i", "repos/{owner}/{repo}/issues/" + number);
+        String statusLine = outcome.stdout().lines().findFirst().orElse("");
+        if (statusLine.matches("HTTP/\\S+ (410|404)\\b.*")) {
+            return IssuePresence.GONE;
+        }
+        if (outcome.failed()) {
+            throw new GhUnavailableException("gh exited " + outcome.exitCode() + ": "
+                    + new ProcessOutcome(outcome.exitCode(), statusLine, outcome.stderr()).describe(), null);
+        }
+        return IssuePresence.PRESENT;
+    }
+
     /** One GraphQL page against the cwd's own repo; gh fills {@code {owner}}/{@code {repo}} from its git remote, as for every other call here. */
     private JsonNode graphql(String query, String since, String after) {
         List<String> arguments = new ArrayList<>(List.of("api", "graphql",
@@ -229,6 +271,10 @@ public class CliGhClient implements GhClient {
             arguments.add("-f");
             arguments.add("after=" + after);
         }
+        return graphql(arguments);
+    }
+
+    private JsonNode graphql(List<String> arguments) {
         String json = run(arguments.toArray(new String[0]));
         try {
             JsonNode root = MAPPER.readTree(json);

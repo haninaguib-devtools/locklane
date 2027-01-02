@@ -174,24 +174,31 @@ public class WorktreeCleanupSweeper {
     public List<IssueWorktree> allIssueWorktrees() {
         List<IssueWorktree> result = new ArrayList<>();
         for (ProjectRecord project : projectRepository.findAll()) {
-            Path projectRoot = project.workareaPath();
-            if (!Files.isDirectory(projectRoot)) {
+            result.addAll(issueWorktreesOf(project));
+        }
+        return result;
+    }
+
+    /** {@link #allIssueWorktrees()} for one project (#1035) -- one {@code git worktree list}, not one per project. */
+    public List<IssueWorktree> issueWorktreesOf(ProjectRecord project) {
+        List<IssueWorktree> result = new ArrayList<>();
+        Path projectRoot = project.workareaPath();
+        if (!Files.isDirectory(projectRoot)) {
+            return result;
+        }
+        String prefix = WorktreeCreationService.repoName(projectRoot) + "-";
+        for (Path worktreePath : registeredWorktreePaths(projectRoot)) {
+            Path fileName = worktreePath.getFileName();
+            if (fileName == null || !fileName.toString().startsWith(prefix)) {
                 continue;
             }
-            String prefix = WorktreeCreationService.repoName(projectRoot) + "-";
-            for (Path worktreePath : registeredWorktreePaths(projectRoot)) {
-                Path fileName = worktreePath.getFileName();
-                if (fileName == null || !fileName.toString().startsWith(prefix)) {
-                    continue;
-                }
-                String suffix = fileName.toString().substring(prefix.length());
-                if (!ISSUE_NUMBER.matcher(suffix).matches()) {
-                    continue;
-                }
-                int issueNumber = Integer.parseInt(suffix);
-                String worktreeId = project.id() + "-" + issueNumber + "-worktree";
-                result.add(new IssueWorktree(project.id(), issueNumber, worktreeId, worktreePath));
+            String suffix = fileName.toString().substring(prefix.length());
+            if (!ISSUE_NUMBER.matcher(suffix).matches()) {
+                continue;
             }
+            int issueNumber = Integer.parseInt(suffix);
+            String worktreeId = project.id() + "-" + issueNumber + "-worktree";
+            result.add(new IssueWorktree(project.id(), issueNumber, worktreeId, worktreePath));
         }
         return result;
     }

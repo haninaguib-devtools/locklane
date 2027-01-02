@@ -21,6 +21,9 @@ import java.util.stream.Collectors;
  * than silently dropped or nested somewhere misleading (#21). Nesting is one level deep
  * only, matching this project's own two-working-levels pipeline rule (AGENTS.md). One
  * instance per project since #81 — not a Spring-managed singleton itself.
+ *
+ * <p>A deleted issue's node (#1035) is never an initiative and never a child: it carries
+ * no parent, and its labels no longer make it one.
  */
 public class IssueTreeService {
 
@@ -37,8 +40,22 @@ public class IssueTreeService {
     }
 
     public List<TreeNode> tree() {
-        List<GhIssue> issues = cache.issues();
+        return tree(Set.of());
+    }
+
+    /**
+     * As {@link #tree()}, plus (#1035) one standalone node in state
+     * {@link GhIssueCache#DELETED} for each of {@code heldNumbers} — issues with a work
+     * area or an agent still here — that GitHub confirms was deleted, so it is shown as
+     * deleted instead of vanishing with its work area. Any other deleted issue is simply
+     * no longer listed; an initiative that is gone leaves its living children standalone,
+     * as any issue pointing at a parent that is not there already is.
+     */
+    public List<TreeNode> tree(Set<Integer> heldNumbers) {
+        List<GhIssue> issues = new ArrayList<>(cache.issues());
+        heldNumbers.stream().sorted().forEach(number -> cache.deletedIssue(number).ifPresent(issues::add));
         Set<Integer> initiativeNumbers = issues.stream()
+                .filter(i -> !GhIssueCache.DELETED.equals(i.state()))
                 .filter(i -> i.labels().contains(INITIATIVE_LABEL))
                 .map(GhIssue::number)
                 .collect(Collectors.toSet());
@@ -50,7 +67,9 @@ public class IssueTreeService {
                 topLevel.add(issue);
                 continue;
             }
-            Optional<Integer> parent = parentOf(issue).filter(initiativeNumbers::contains);
+            Optional<Integer> parent = GhIssueCache.DELETED.equals(issue.state())
+                    ? Optional.empty()
+                    : parentOf(issue).filter(initiativeNumbers::contains);
             if (parent.isPresent()) {
                 childrenByInitiative.computeIfAbsent(parent.get(), k -> new ArrayList<>()).add(issue);
             } else {

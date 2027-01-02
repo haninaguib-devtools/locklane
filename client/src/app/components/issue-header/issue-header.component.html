@@ -7,6 +7,11 @@
     }
     <span class="number">#{{ issue.number }}</span>
   </h1>
+  @if (issue.state === 'DELETED') {
+    <p class="deleted" role="status">
+      This issue was deleted on GitHub. Its work area and anything running in it are left as they are.
+    </p>
+  }
   @if (shortDescription) {
     <p class="description">{{ shortDescription }}</p>
   }

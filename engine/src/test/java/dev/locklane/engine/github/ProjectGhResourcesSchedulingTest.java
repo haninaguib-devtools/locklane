@@ -150,7 +150,7 @@ class ProjectGhResourcesSchedulingTest {
         ProjectRepository repository = TestSqliteDatabases.newProjectRepository(dataDir);
 
         new ProjectGhResources(repository, TestSqliteDatabases.newGhAccountRepository(dataDir),
-                new TokenCipher(new EncryptionKeyProvider(dataDir.toString())), broadcaster, 300_000L, 86_400_000L);
+                new TokenCipher(new EncryptionKeyProvider(dataDir.toString())), broadcaster, 300_000L, 86_400_000L, 300_000L);
 
         verify(broadcaster).onClientConnected(any());
     }

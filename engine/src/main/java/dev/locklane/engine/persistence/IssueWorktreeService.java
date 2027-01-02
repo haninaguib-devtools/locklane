@@ -7,6 +7,8 @@ import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
+import java.util.TreeSet;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -154,6 +156,22 @@ public class IssueWorktreeService {
 
     private boolean isVisibleTo(WorktreeSessionRecord record, String requestingUsername) {
         return authorization.isVisibleTo(record.worktreeId(), requestingUsername);
+    }
+
+    /**
+     * The issue numbers of this project that have a session of any kind recorded (#1035)
+     * — whoever is asking: this decides whether a deleted issue is still shown, on a
+     * route already limited to the project's owner, not what a user may attach to.
+     */
+    public Set<Integer> issueNumbersWithSessions(long projectId) {
+        Set<Integer> numbers = new TreeSet<>();
+        for (WorktreeSessionRecord record : repository.findAll()) {
+            Matcher m = PROJECT_AND_ISSUE_PREFIXED.matcher(record.worktreeId());
+            if (m.find() && Long.parseLong(m.group(1)) == projectId) {
+                numbers.add(Integer.parseInt(m.group(2)));
+            }
+        }
+        return numbers;
     }
 
     /**
